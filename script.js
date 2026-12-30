@@ -10,7 +10,17 @@ const BOARD_NUMBERS = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 
 const AIM_START_X = GAME_WIDTH / 2;
 const AIM_START_Y = 540;
 const AIM_SPEED = 1.5;
-const SWAY = 25; // Zittern in Pixeln
+const SWAY = 35; // Zittern in Pixeln
+
+const AIM_COLOR = 0x00e5ff;
+const BLOCKED_COLOR = 0xff9800;
+
+const MAX_LEAN = 25;     // größte seitliche Neigung in Grad
+const TILT_FLAT = 0.45;  // flachster Pfeil
+const TILT_STEEP = 0.85; // steilster Pfeil
+
+const DART_TYPE = DART_TYPES.brass;
+const START_SCORE = 501;
 
 // ---------- Treffer berechnen ----------
 function getHit(x, y) {
@@ -18,57 +28,30 @@ function getHit(x, y) {
   const dy = y - BOARD_Y;
   const distance = Math.sqrt(dx * dx + dy * dy) / BOARD_SCALE; // in mm
 
-  if (distance <= 6.35) return { label: "Bullseye", points: 50 };
-  if (distance <= 15.9) return { label: "Single Bull", points: 25 };
-  if (distance > 170) return { label: "Miss", points: 0 };
+  if (distance <= 6.35) return { label: "Bullseye", points: 50, isDouble: true };
+  if (distance <= 15.9) return { label: "Single Bull", points: 25, isDouble: false };
+  if (distance > 170) return { label: "Miss", points: 0, isDouble: false };
 
   const angle = Phaser.Math.RadToDeg(Math.atan2(dy, dx));
   const index = Math.floor(((angle + 99 + 360) % 360) / 18);
   const number = BOARD_NUMBERS[index];
 
-  if (distance >= 162) return { label: "D" + number, points: number * 2 };
-  if (distance >= 99 && distance <= 107) return { label: "T" + number, points: number * 3 };
-  return { label: "S" + number, points: number };
+  if (distance >= 162) return { label: "D" + number, points: number * 2, isDouble: true };
+  if (distance >= 99 && distance <= 107) return { label: "T" + number, points: number * 3, isDouble: false };
+  return { label: "S" + number, points: number, isDouble: false };
 }
 
-// ---------- Scheibe zeichnen ----------
-function drawBoard(scene) {
-  const drawCircle = (radiusMm, color) => {
-    scene.add.circle(BOARD_X, BOARD_Y, radiusMm * BOARD_SCALE, color);
+// ---------- Standposition ----------
+// Macht aus dem Druckpunkt die Neigung und Steilheit des Pfeils
+function getStance(pressX, pressY) {
+  const side = Phaser.Math.Clamp((pressX - GAME_WIDTH / 2) / 130, -1, 1);
+  const height = Phaser.Math.Clamp((780 - pressY) / 280, 0, 1);
+
+  return {
+    side: side,
+    lean: side * MAX_LEAN + Phaser.Math.Between(-4, 4),
+    tilt: TILT_FLAT + height * (TILT_STEEP - TILT_FLAT)
   };
-
-  const drawSegments = (radiusMm, colorA, colorB) => {
-    const graphics = scene.add.graphics();
-
-    for (let i = 0; i < 20; i++) {
-      const start = Phaser.Math.DegToRad(-99 + i * 18);
-      const end = Phaser.Math.DegToRad(-81 + i * 18);
-
-      graphics.fillStyle(i % 2 === 0 ? colorA : colorB);
-      graphics.slice(BOARD_X, BOARD_Y, radiusMm * BOARD_SCALE, start, end);
-      graphics.fillPath();
-    }
-  };
-
-  drawCircle(225, 0x000000);              // Rand
-  drawSegments(170, 0xdc143c, 0x2e8b57);  // Double-Ring
-  drawSegments(162, 0x000000, 0xf5f5dc);  // Feld außen
-  drawSegments(107, 0xdc143c, 0x2e8b57);  // Triple-Ring
-  drawSegments(99, 0x000000, 0xf5f5dc);   // Feld innen
-  drawCircle(15.9, 0x2e8b57);             // Single Bull
-  drawCircle(6.35, 0xdc143c);             // Bullseye
-
-  for (let i = 0; i < 20; i++) {
-    const angle = Phaser.Math.DegToRad(-90 + i * 18);
-    const x = BOARD_X + Math.cos(angle) * 197 * BOARD_SCALE;
-    const y = BOARD_Y + Math.sin(angle) * 197 * BOARD_SCALE;
-
-    scene.add.text(x, y, BOARD_NUMBERS[i], {
-      fontFamily: "Arial",
-      fontSize: "26px",
-      color: "#ffffff"
-    }).setOrigin(0.5);
-  }
 }
 
 // ---------- Scene ----------
@@ -76,74 +59,146 @@ function create() {
   drawBoard(this);
 
   // Anzeige
-  const hitText = this.add.text(GAME_WIDTH / 2, 600, "Wirf einen Dart!", {
-    fontFamily: "Arial",
-    fontSize: "40px",
-    color: "#ffffff"
-  }).setOrigin(0.5);
+  const addText = (y, content, size, color) => {
+    return this.add.text(GAME_WIDTH / 2, y, content, {
+      fontFamily: "Arial",
+      fontSize: size,
+      color: color
+    }).setOrigin(0.5);
+  };
 
-  const totalText = this.add.text(GAME_WIDTH / 2, 660, "Aufnahme: 0", {
-    fontFamily: "Arial",
-    fontSize: "28px",
-    color: "#ffd700"
-  }).setOrigin(0.5);
+  const remainingText = addText(610, START_SCORE, "64px", "#ffffff");
+  const hitText = addText(680, "Wirf einen Dart!", "32px", "#ffffff");
+  const totalText = addText(730, "Aufnahme: 0", "26px", "#ffd700");
 
   // Spielstand
+  let remaining = START_SCORE;  // aktueller Rest
+  let turnStart = START_SCORE;  // Rest zu Beginn der Aufnahme
+  let total = 0;                // Punkte dieser Aufnahme
   let darts = [];
-  let total = 0;
-  let isFlying = false;
+  let dartsThrown = 0;
+  let canThrow = true;
 
-  const clearBoard = () => {
+  const startTurn = (message) => {
     darts.forEach((oldDart) => oldDart.destroy());
     darts = [];
     total = 0;
-    hitText.setText("Nächste Aufnahme!");
+    turnStart = remaining;
+    canThrow = true;
+    remainingText.setText(remaining);
+    hitText.setText(message);
     totalText.setText("Aufnahme: 0");
   };
 
-  // Wurf
-  const throwDart = (x, y) => {
-    isFlying = true;
+  const startLeg = () => {
+    remaining = START_SCORE;
+    dartsThrown = 0;
+    startTurn("Neues Leg!");
+  };
 
-    const dart = this.add.circle(AIM_START_X, GAME_HEIGHT + 40, 5, 0xffd700)
-      .setStrokeStyle(2, 0x000000)
-      .setScale(5);
+  // Regeln
+  const scoreHit = (hit) => {
+    const newRemaining = remaining - hit.points;
+    dartsThrown++;
+
+    // Gewonnen: genau 0 mit einem Double
+    if (newRemaining === 0 && hit.isDouble) {
+      remainingText.setText(0);
+      hitText.setText("Gewonnen mit " + hit.label + "!");
+      totalText.setText("Benötigte Darts: " + dartsThrown);
+      this.time.delayedCall(4000, startLeg);
+      return;
+    }
+
+    // Überworfen: unter 0, Rest 1 oder 0 ohne Double
+    if (newRemaining <= 1) {
+      remaining = turnStart;
+      remainingText.setText(remaining);
+      hitText.setText(hit.label + ": Überworfen!");
+      totalText.setText("Aufnahme: 0");
+      this.time.delayedCall(1500, () => startTurn("Nächste Aufnahme!"));
+      return;
+    }
+
+    // Normaler Treffer
+    remaining = newRemaining;
+    total += hit.points;
+    remainingText.setText(remaining);
+    hitText.setText(hit.label + ": " + hit.points);
+    totalText.setText("Aufnahme: " + total);
+
+    if (darts.length === 3) {
+      this.time.delayedCall(1500, () => startTurn("Nächste Aufnahme!"));
+    } else {
+      canThrow = true;
+    }
+  };
+
+  // Zeigt eine Ablenkung: Hinweis und Wackeln des getroffenen Pfeils
+  const showDeflection = (hitDart) => {
+    const popup = addText(BOARD_Y - 235, "Abgelenkt!", "26px", "#ff9800");
+    this.tweens.add({
+      targets: popup,
+      alpha: 0,
+      delay: 500,
+      duration: 500,
+      onComplete: () => popup.destroy()
+    });
+    this.tweens.add({
+      targets: hitDart,
+      angle: hitDart.lean + 6,
+      duration: 50,
+      yoyo: true,
+      repeat: 2
+    });
+  };
+
+  // Wurf
+  const throwDart = (x, y, stance) => {
+    canThrow = false;
+
+    const collision = findCollision(x, y, stance, DART_TYPE.halfWidth, darts);
+    const landX = collision ? x + collision.shiftX : x;
+
+    const dart = createDart(this, DART_TYPE);
+    dart.x = AIM_START_X + stance.side * 120;
+    dart.lean = stance.lean;
+    dart.tilt = stance.tilt;
+    dart.halfWidth = DART_TYPE.halfWidth;
+    dart.setAngle(stance.lean);
     darts.push(dart);
 
-    this.tweens.add({
-      targets: dart,
-      x: x,
-      y: y,
-      scale: 1,
-      duration: 250,
-      onComplete: () => {
-        isFlying = false;
-
-        const hit = getHit(x, y);
-        total += hit.points;
-        hitText.setText(hit.label + ": " + hit.points);
-        totalText.setText("Aufnahme: " + total);
-
-        if (darts.length === 3) {
-          this.time.delayedCall(1500, clearBoard);
-        }
-      }
+    flyDart(this, dart, landX, y, () => {
+      if (collision) showDeflection(collision.dart);
+      scoreHit(getHit(landX, y));
     });
   };
 
   // Zielen
   const aim = this.add.circle(0, 0, 12)
-    .setStrokeStyle(3, 0x00e5ff)
+    .setStrokeStyle(3, AIM_COLOR)
     .setDepth(1)
     .setVisible(false);
+
+  // Linie am Fadenkreuz: zeigt, wie der Pfeil stecken wird
+  const aimLine = this.add.rectangle(0, 0, 3, 74, AIM_COLOR, 0.6)
+    .setOrigin(0.5, 1)
+    .setDepth(1)
+    .setVisible(false);
+
   let targetX = AIM_START_X;
   let targetY = AIM_START_Y;
+  let stance = getStance(AIM_START_X, AIM_START_Y);
 
-  this.input.on("pointerdown", () => {
-    if (darts.length === 3 || isFlying) return;
+  this.input.on("pointerdown", (pointer) => {
+    if (!canThrow) return;
     targetX = AIM_START_X;
     targetY = AIM_START_Y;
+    stance = getStance(pointer.x, pointer.y);
+
     aim.setPosition(targetX, targetY).setVisible(true);
+    aimLine.setPosition(targetX, targetY).setAngle(stance.lean).setVisible(true);
+    aimLine.scaleY = stance.tilt;
   });
 
   this.input.on("pointermove", (pointer) => {
@@ -155,13 +210,21 @@ function create() {
   this.input.on("pointerup", () => {
     if (!aim.visible) return;
     aim.setVisible(false);
-    throwDart(aim.x, aim.y);
+    aimLine.setVisible(false);
+    throwDart(aim.x, aim.y, stance);
   });
 
   this.events.on("update", (time) => {
     if (!aim.visible) return;
     aim.x = targetX + Math.sin(time * 0.0023) * SWAY;
     aim.y = targetY + Math.sin(time * 0.0031) * SWAY;
+    aimLine.setPosition(aim.x, aim.y);
+
+    // Orange, wenn ein Pfeil im Weg ist
+    const blocked = findCollision(aim.x, aim.y, stance, DART_TYPE.halfWidth, darts);
+    const color = blocked ? BLOCKED_COLOR : AIM_COLOR;
+    aim.setStrokeStyle(3, color);
+    aimLine.setFillStyle(color, 0.6);
   });
 }
 

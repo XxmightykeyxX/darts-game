@@ -4,10 +4,16 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Darts</title>
-  <style>body { margin: 0; background: #111118; }</style>
+  <style>
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #111118; }
+  canvas { touch-action: none; }
+  </style>
 </head>
 <body>
   <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
+  <script src="board.js"></script>
+  <script src="dart.js"></script>
+  <script src="collision.js"></script>
   <script src="script.js"></script>
 </body>
 </html>
