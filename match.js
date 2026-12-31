@@ -93,6 +93,32 @@ function applyDart(match, hit) {
   return "turnEnd";
 }
 
+// ---------- Ausbullen ----------
+// ring: 0 = Bullseye, 1 = Single Bull, 2 = daneben. distance in mm zur Mitte
+function getBullResult(x, y) {
+  const dx = x - BOARD_X;
+  const dy = y - BOARD_Y;
+  const distance = Math.sqrt(dx * dx + dy * dy) / BOARD_SCALE;
+  const ring = distance <= 6.35 ? 0 : distance <= 15.9 ? 1 : 2;
+  return { ring: ring, distance: distance };
+}
+
+// Liefert 0 oder 1, bei Gleichstand null
+function getBullWinner(results) {
+  const [first, second] = results;
+  if (first.ring !== second.ring) return first.ring < second.ring ? 0 : 1;
+  if (first.ring < 2) return null; // beide im selben Bull-Ring
+  return first.distance <= second.distance ? 0 : 1;
+}
+
+// Legt fest, wer das erste Leg beginnt
+function setStarter(match, starter) {
+  match.starter = starter;
+  match.current = starter;
+  startMatchTurn(match);
+}
+
+// ---------- Ablauf ----------
 function nextTurn(match) {
   match.current = 1 - match.current;
   startMatchTurn(match);

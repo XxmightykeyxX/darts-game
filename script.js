@@ -29,6 +29,7 @@ const PLAYER_DART = DART_TYPES.brass;
 const OPPONENT_DART = DART_TYPES.tungsten;
 
 const BOT_DELAY = 900;   // Pause vor jedem Wurf des Gegners in ms
+const BULL_PAUSE = 2200; // Pause nach dem Ausbullen in ms
 const TURN_PAUSE = 1500; // Pause nach jeder Aufnahme in ms
 const SKIP_SPEED = 8;    // Tempo beim Überspringen
 
@@ -94,13 +95,15 @@ function create() {
   let match = null;
   let botState = null;
   let darts = [];
-  let nextStarter = HUMAN;
+  let bullOff = null; // läuft gerade das Ausbullen? { current, results }
+  let bullDarts = []; // stecken beim Ausbullen, lenken aber nicht ab
   let legNumber = 1;
   let phase = "wait"; // "aim" = du wirfst, "bot" = Gegner wirft, "wait" = Pause, "menu" = Match vorbei
 
   const updateDisplay = () => {
+    const active = bullOff ? bullOff.current : match.current;
     match.players.forEach((player, index) => {
-      const isActive = index === match.current;
+      const isActive = index === active;
       panels[index].name.setText(player.name);
       panels[index].legs.setText(player.legs);
       panels[index].remaining.setText(player.remaining);
@@ -108,7 +111,7 @@ function create() {
       panels[index].box.setStrokeStyle(3, isActive ? 0xffd700 : 0x3a3a4a);
     });
 
-    legText.setText("Best of " + (match.legsToWin * 2 - 1) + "  ·  Leg " + legNumber);
+    legText.setText(bullOff ? "Ausbullen" : "Best of " + (match.legsToWin * 2 - 1) + "  ·  Leg " + legNumber);
 
     const turn = match.turn;
     turnText.setText(turn.hits.length === 0 ? "" : turn.hits.join("  ") + "  =  " + turn.total);
@@ -121,16 +124,92 @@ function create() {
 
   // ----- Ablauf -----
   const startMatch = () => {
-    match = createMatch(["Du", OPPONENT.name], START_SCORE, LEGS_TO_WIN, nextStarter);
-    nextStarter = 1 - nextStarter;
-    legNumber = 1;
+    match = createMatch(["Du", OPPONENT.name], START_SCORE, LEGS_TO_WIN, HUMAN);
     botState = createBotState(OPPONENT);
-    beginTurn();
+    legNumber = 1;
+    startBullOff(Phaser.Math.Between(0, 1)); // Zufall: wer zuerst aufs Bull wirft
   };
 
-  const beginTurn = () => {
-    darts.forEach((oldDart) => oldDart.destroy());
+  const clearBoard = () => {
+    [...darts, ...bullDarts].forEach((oldDart) => oldDart.destroy());
     darts = [];
+    bullDarts = [];
+  };
+
+  // ----- Ausbullen -----
+  const startBullOff = (firstPlayer) => {
+    clearBoard();
+    bullOff = { current: firstPlayer, results: [null, null] };
+    beginBullThrow();
+  };
+
+  const beginBullThrow = () => {
+    setSpeed(1);
+    updateDisplay();
+    showBullDistances();
+
+    if (bullOff.current === HUMAN) {
+      phase = "aim";
+      messageText.setText("Wirf aufs Bull!");
+      hintText.setText("Wer näher dran ist, fängt an");
+    } else {
+      phase = "bot";
+      messageText.setText(OPPONENT.name + " wirft aufs Bull");
+      hintText.setText("");
+      this.time.delayedCall(BOT_DELAY, throwBotDart);
+    }
+  };
+
+  const showBullDistances = () => {
+    const parts = [];
+    bullOff.results.forEach((result, index) => {
+      if (result) parts.push(match.players[index].name + ": " + result.distance.toFixed(0) + " mm");
+    });
+    turnText.setText(parts.join("   ·   "));
+  };
+
+  const handleBullHit = (x, y) => {
+    phase = "wait";
+    bullDarts.push(darts.pop());
+    bullOff.results[bullOff.current] = getBullResult(x, y);
+    showBullDistances();
+    messageText.setText(getHit(x, y).label);
+
+    // Der andere muss noch werfen
+    if (bullOff.results.includes(null)) {
+      this.time.delayedCall(BOT_DELAY, () => {
+        bullOff.current = 1 - bullOff.current;
+        beginBullThrow();
+      });
+      return;
+    }
+
+    const winner = getBullWinner(bullOff.results);
+    hintText.setText("");
+    setSpeed(1);
+
+    // Beide im selben Bull-Ring: noch mal in umgekehrter Reihenfolge
+    if (winner === null) {
+      messageText.setText("Gleichstand, noch mal!");
+      const nextFirst = bullOff.current;
+      this.time.delayedCall(BULL_PAUSE, () => startBullOff(nextFirst));
+      return;
+    }
+
+    bullOff.current = winner; // Rahmen zum Gewinner setzen
+    updateDisplay();
+    showBullDistances();
+    messageText.setText(winner === HUMAN ? "Du fängst an!" : OPPONENT.name + " fängt an!");
+    this.time.delayedCall(BULL_PAUSE, () => {
+      bullOff = null;
+      setStarter(match, winner);
+      beginTurn();
+    });
+  };
+
+  // ----- Aufnahme -----
+  const beginTurn = () => {
+    clearBoard();
     setSpeed(1);
     updateDisplay();
 
@@ -222,12 +301,15 @@ function create() {
 
     flyDart(this, dart, landX, y, () => {
       if (collision) showDeflection(collision.dart);
-      handleHit(getHit(landX, y));
+      if (bullOff) handleBullHit(landX, y);
+      else handleHit(getHit(landX, y));
     });
   };
 
   const throwBotDart = () => {
-    const shot = getBotThrow(OPPONENT, botState, getSituation(match));
+    const shot = bullOff
+      ? getBotBullThrow(OPPONENT, botState)
+      : getBotThrow(OPPONENT, botState, getSituation(match));
     if (shot.isCheckout) botState.missedDoubles++; // trifft er, ist das Leg ohnehin vorbei
 
     const stance = {

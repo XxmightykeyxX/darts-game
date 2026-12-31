@@ -147,6 +147,16 @@ function getBotThrow(bot, state, situation) {
   };
 }
 
+// Wurf aufs Bull beim Ausbullen
+function getBotBullThrow(bot, state) {
+  const spread = bot.spread * state.form;
+  return {
+    isCheckout: false,
+    x: BOARD_X + randomNormal() * spread * BOARD_SCALE,
+    y: BOARD_Y + randomNormal() * spread * BOARD_SCALE
+  };
+}
+
 // Baut die Situation aus dem laufenden Match
 function getSituation(match) {
   const player = match.players[match.current];
