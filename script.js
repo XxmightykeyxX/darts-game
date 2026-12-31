@@ -19,8 +19,18 @@ const MAX_LEAN = 25;     // größte seitliche Neigung in Grad
 const TILT_FLAT = 0.45;  // flachster Pfeil
 const TILT_STEEP = 0.85; // steilster Pfeil
 
-const DART_TYPE = DART_TYPES.brass;
 const START_SCORE = 501;
+const LEGS_TO_WIN = 1;
+
+const HUMAN = 0;
+const COMPUTER = 1;
+const OPPONENT = BOTS.semiPro;
+const PLAYER_DART = DART_TYPES.brass;
+const OPPONENT_DART = DART_TYPES.tungsten;
+
+const BOT_DELAY = 900;   // Pause vor jedem Wurf des Gegners in ms
+const TURN_PAUSE = 1500; // Pause nach jeder Aufnahme in ms
+const SKIP_SPEED = 8;    // Tempo beim Überspringen
 
 // ---------- Treffer berechnen ----------
 function getHit(x, y) {
@@ -58,85 +68,121 @@ function getStance(pressX, pressY) {
 function create() {
   drawBoard(this);
 
-  // Anzeige
-  const addText = (y, content, size, color) => {
-    return this.add.text(GAME_WIDTH / 2, y, content, {
+  // ----- Anzeige -----
+  const addText = (x, y, content, size, color) => {
+    return this.add.text(x, y, content, {
       fontFamily: "Arial",
       fontSize: size,
       color: color
     }).setOrigin(0.5);
   };
 
-  const remainingText = addText(610, START_SCORE, "64px", "#ffffff");
-  const hitText = addText(680, "Wirf einen Dart!", "32px", "#ffffff");
-  const totalText = addText(730, "Aufnahme: 0", "26px", "#ffd700");
+  const messageText = addText(GAME_WIDTH / 2, 545, "", "28px", "#ffffff");
+  const turnText = addText(GAME_WIDTH / 2, 730, "", "24px", "#ffd700");
+  const hintText = addText(GAME_WIDTH / 2, 772, "", "18px", "#9aa0ad");
 
-  // Spielstand
-  let remaining = START_SCORE;  // aktueller Rest
-  let turnStart = START_SCORE;  // Rest zu Beginn der Aufnahme
-  let total = 0;                // Punkte dieser Aufnahme
+  const panels = [115, 335].map((x) => ({
+    box: this.add.rectangle(x, 640, 200, 130, 0x1b1b26).setStrokeStyle(3, 0x3a3a4a),
+    name: addText(x, 595, "", "20px", "#c7ccd6"),
+    remaining: addText(x, 640, "", "52px", "#ffffff"),
+    average: addText(x, 685, "", "18px", "#9aa0ad")
+  }));
+
+  // ----- Spielstand -----
+  let match = null;
+  let botState = null;
   let darts = [];
-  let dartsThrown = 0;
-  let canThrow = true;
+  let nextStarter = HUMAN;
+  let phase = "wait"; // "aim" = du wirfst, "bot" = Gegner wirft, "wait" = Pause, "over" = Ende
 
-  const startTurn = (message) => {
+  const updateDisplay = () => {
+    match.players.forEach((player, index) => {
+      const isActive = index === match.current;
+      panels[index].name.setText(player.name);
+      panels[index].remaining.setText(player.remaining);
+      panels[index].average.setText("Average " + getAverage(player).toFixed(1));
+      panels[index].box.setStrokeStyle(3, isActive ? 0xffd700 : 0x3a3a4a);
+    });
+
+    const turn = match.turn;
+    turnText.setText(turn.hits.length === 0 ? "" : turn.hits.join("  ") + "  =  " + turn.total);
+  };
+
+  const setSpeed = (speed) => {
+    this.time.timeScale = speed;
+    this.tweens.timeScale = speed;
+  };
+
+  // ----- Ablauf -----
+  const startMatch = () => {
+    match = createMatch(["Du", OPPONENT.name], START_SCORE, LEGS_TO_WIN, nextStarter);
+    nextStarter = 1 - nextStarter;
+    botState = createBotState(OPPONENT);
+    beginTurn();
+  };
+
+  const beginTurn = () => {
     darts.forEach((oldDart) => oldDart.destroy());
     darts = [];
-    total = 0;
-    turnStart = remaining;
-    canThrow = true;
-    remainingText.setText(remaining);
-    hitText.setText(message);
-    totalText.setText("Aufnahme: 0");
-  };
+    setSpeed(1);
+    updateDisplay();
 
-  const startLeg = () => {
-    remaining = START_SCORE;
-    dartsThrown = 0;
-    startTurn("Neues Leg!");
-  };
-
-  // Regeln
-  const scoreHit = (hit) => {
-    const newRemaining = remaining - hit.points;
-    dartsThrown++;
-
-    // Gewonnen: genau 0 mit einem Double
-    if (newRemaining === 0 && hit.isDouble) {
-      remainingText.setText(0);
-      hitText.setText("Gewonnen mit " + hit.label + "!");
-      totalText.setText("Benötigte Darts: " + dartsThrown);
-      this.time.delayedCall(4000, startLeg);
-      return;
-    }
-
-    // Überworfen: unter 0, Rest 1 oder 0 ohne Double
-    if (newRemaining <= 1) {
-      remaining = turnStart;
-      remainingText.setText(remaining);
-      hitText.setText(hit.label + ": Überworfen!");
-      totalText.setText("Aufnahme: 0");
-      this.time.delayedCall(1500, () => startTurn("Nächste Aufnahme!"));
-      return;
-    }
-
-    // Normaler Treffer
-    remaining = newRemaining;
-    total += hit.points;
-    remainingText.setText(remaining);
-    hitText.setText(hit.label + ": " + hit.points);
-    totalText.setText("Aufnahme: " + total);
-
-    if (darts.length === 3) {
-      this.time.delayedCall(1500, () => startTurn("Nächste Aufnahme!"));
+    if (match.current === HUMAN) {
+      phase = "aim";
+      messageText.setText("Du bist dran!");
+      hintText.setText("");
     } else {
-      canThrow = true;
+      phase = "bot";
+      messageText.setText(OPPONENT.name + " wirft");
+      hintText.setText("Antippen zum Vorspulen");
+      driftForm(OPPONENT, botState);
+      this.time.delayedCall(BOT_DELAY, throwBotDart);
     }
   };
 
+  const handleHit = (hit) => {
+    const result = applyDart(match, hit);
+    const isHuman = match.current === HUMAN;
+    updateDisplay();
+    messageText.setText(hit.label + ": " + hit.points);
+
+    if (result === "next") {
+      if (isHuman) phase = "aim";
+      else this.time.delayedCall(BOT_DELAY, throwBotDart);
+      return;
+    }
+
+    if (result === "match") {
+      phase = "wait";
+      messageText.setText(isHuman ? "Du gewinnst!" : OPPONENT.name + " gewinnt!");
+      hintText.setText("");
+      setSpeed(1);
+      this.time.delayedCall(1000, () => {
+        phase = "over";
+        hintText.setText("Antippen für ein neues Match");
+      });
+      return;
+    }
+
+    if (result === "bust") messageText.setText(hit.label + ": Überworfen!");
+    if (result === "leg") messageText.setText(isHuman ? "Leg für dich!" : "Leg für " + OPPONENT.name + "!");
+
+    if (isHuman) phase = "wait";
+    this.time.delayedCall(TURN_PAUSE, () => {
+      if (result === "leg") {
+        nextLeg(match);
+        botState.missedDoubles = 0;
+      } else {
+        nextTurn(match);
+      }
+      beginTurn();
+    });
+  };
+
+  // ----- Wurf -----
   // Zeigt eine Ablenkung: Hinweis und Wackeln des getroffenen Pfeils
   const showDeflection = (hitDart) => {
-    const popup = addText(BOARD_Y - 235, "Abgelenkt!", "26px", "#ff9800");
+    const popup = addText(GAME_WIDTH / 2, BOARD_Y - 235, "Abgelenkt!", "26px", "#ff9800");
     this.tweens.add({
       targets: popup,
       alpha: 0,
@@ -153,28 +199,38 @@ function create() {
     });
   };
 
-  // Wurf
-  const throwDart = (x, y, stance) => {
-    canThrow = false;
-
-    const collision = findCollision(x, y, stance, DART_TYPE.halfWidth, darts);
+  // Für beide Spieler gleich: fliegen, eventuell ablenken, werten
+  const throwDart = (x, y, stance, type) => {
+    const collision = findCollision(x, y, stance, type.halfWidth, darts);
     const landX = collision ? x + collision.shiftX : x;
 
-    const dart = createDart(this, DART_TYPE);
+    const dart = createDart(this, type);
     dart.x = AIM_START_X + stance.side * 120;
     dart.lean = stance.lean;
     dart.tilt = stance.tilt;
-    dart.halfWidth = DART_TYPE.halfWidth;
+    dart.halfWidth = type.halfWidth;
     dart.setAngle(stance.lean);
     darts.push(dart);
 
     flyDart(this, dart, landX, y, () => {
       if (collision) showDeflection(collision.dart);
-      scoreHit(getHit(landX, y));
+      handleHit(getHit(landX, y));
     });
   };
 
-  // Zielen
+  const throwBotDart = () => {
+    const shot = getBotThrow(OPPONENT, botState, getSituation(match));
+    if (shot.isCheckout) botState.missedDoubles++; // trifft er, ist das Leg ohnehin vorbei
+
+    const stance = {
+      side: 0.2,
+      lean: 5 + Phaser.Math.Between(-5, 5),
+      tilt: Phaser.Math.FloatBetween(0.55, 0.7)
+    };
+    throwDart(shot.x, shot.y, stance, OPPONENT_DART);
+  };
+
+  // ----- Zielen -----
   const aim = this.add.circle(0, 0, 12)
     .setStrokeStyle(3, AIM_COLOR)
     .setDepth(1)
@@ -191,7 +247,13 @@ function create() {
   let stance = getStance(AIM_START_X, AIM_START_Y);
 
   this.input.on("pointerdown", (pointer) => {
-    if (!canThrow) return;
+    if (phase === "bot") setSpeed(SKIP_SPEED);
+    if (phase === "over") {
+      startMatch();
+      return;
+    }
+    if (phase !== "aim") return;
+
     targetX = AIM_START_X;
     targetY = AIM_START_Y;
     stance = getStance(pointer.x, pointer.y);
@@ -211,7 +273,8 @@ function create() {
     if (!aim.visible) return;
     aim.setVisible(false);
     aimLine.setVisible(false);
-    throwDart(aim.x, aim.y, stance);
+    phase = "wait";
+    throwDart(aim.x, aim.y, stance, PLAYER_DART);
   });
 
   this.events.on("update", (time) => {
@@ -221,11 +284,13 @@ function create() {
     aimLine.setPosition(aim.x, aim.y);
 
     // Orange, wenn ein Pfeil im Weg ist
-    const blocked = findCollision(aim.x, aim.y, stance, DART_TYPE.halfWidth, darts);
+    const blocked = findCollision(aim.x, aim.y, stance, PLAYER_DART.halfWidth, darts);
     const color = blocked ? BLOCKED_COLOR : AIM_COLOR;
     aim.setStrokeStyle(3, color);
     aimLine.setFillStyle(color, 0.6);
   });
+
+  startMatch();
 }
 
 // ---------- Spiel starten ----------
