@@ -4,17 +4,35 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Darts</title>
-  <style>
-    html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #111118; }
-    canvas { touch-action: none; }
-  </style>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <div id="menu" hidden>
+    <div class="menu-box" id="result-view">
+      <h2 id="result-title"></h2>
+      <div id="result-score"></div>
+      <button class="primary" id="new-match-button">Neues Match</button>
+      <button id="stats-button">Statistik</button>
+    </div>
+
+    <div class="menu-box" id="stats-view" hidden>
+      <div class="tabs">
+        <button data-tab="stats">Statistik</button>
+        <button data-tab="legs">Legs</button>
+      </div>
+      <table id="stats-table"></table>
+      <table id="legs-table" hidden></table>
+      <button id="back-button">Zurück</button>
+    </div>
+  </div>
+
   <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
   <script src="board.js"></script>
   <script src="dart.js"></script>
   <script src="collision.js"></script>
   <script src="match.js"></script>
+  <script src="stats.js"></script>
+  <script src="menu.js"></script>
   <script src="bot.js"></script>
   <script src="script.js"></script>
 </body>

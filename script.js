@@ -20,7 +20,7 @@ const TILT_FLAT = 0.45;  // flachster Pfeil
 const TILT_STEEP = 0.85; // steilster Pfeil
 
 const START_SCORE = 501;
-const LEGS_TO_WIN = 1;
+const LEGS_TO_WIN = 3; // 3 = Best of 5
 
 const HUMAN = 0;
 const COMPUTER = 1;
@@ -77,6 +77,7 @@ function create() {
     }).setOrigin(0.5);
   };
 
+  const legText = addText(GAME_WIDTH / 2, 40, "", "20px", "#9aa0ad");
   const messageText = addText(GAME_WIDTH / 2, 545, "", "28px", "#ffffff");
   const turnText = addText(GAME_WIDTH / 2, 730, "", "24px", "#ffd700");
   const hintText = addText(GAME_WIDTH / 2, 772, "", "18px", "#9aa0ad");
@@ -84,6 +85,7 @@ function create() {
   const panels = [115, 335].map((x) => ({
     box: this.add.rectangle(x, 640, 200, 130, 0x1b1b26).setStrokeStyle(3, 0x3a3a4a),
     name: addText(x, 595, "", "20px", "#c7ccd6"),
+    legs: addText(x + 80, 595, "", "22px", "#ffd700"),
     remaining: addText(x, 640, "", "52px", "#ffffff"),
     average: addText(x, 685, "", "18px", "#9aa0ad")
   }));
@@ -93,16 +95,20 @@ function create() {
   let botState = null;
   let darts = [];
   let nextStarter = HUMAN;
-  let phase = "wait"; // "aim" = du wirfst, "bot" = Gegner wirft, "wait" = Pause, "over" = Ende
+  let legNumber = 1;
+  let phase = "wait"; // "aim" = du wirfst, "bot" = Gegner wirft, "wait" = Pause, "menu" = Match vorbei
 
   const updateDisplay = () => {
     match.players.forEach((player, index) => {
       const isActive = index === match.current;
       panels[index].name.setText(player.name);
+      panels[index].legs.setText(player.legs);
       panels[index].remaining.setText(player.remaining);
       panels[index].average.setText("Average " + getAverage(player).toFixed(1));
       panels[index].box.setStrokeStyle(3, isActive ? 0xffd700 : 0x3a3a4a);
     });
+
+    legText.setText("Best of " + (match.legsToWin * 2 - 1) + "  ·  Leg " + legNumber);
 
     const turn = match.turn;
     turnText.setText(turn.hits.length === 0 ? "" : turn.hits.join("  ") + "  =  " + turn.total);
@@ -117,6 +123,7 @@ function create() {
   const startMatch = () => {
     match = createMatch(["Du", OPPONENT.name], START_SCORE, LEGS_TO_WIN, nextStarter);
     nextStarter = 1 - nextStarter;
+    legNumber = 1;
     botState = createBotState(OPPONENT);
     beginTurn();
   };
@@ -157,9 +164,9 @@ function create() {
       messageText.setText(isHuman ? "Du gewinnst!" : OPPONENT.name + " gewinnt!");
       hintText.setText("");
       setSpeed(1);
-      this.time.delayedCall(1000, () => {
-        phase = "over";
-        hintText.setText("Antippen für ein neues Match");
+      this.time.delayedCall(1200, () => {
+        phase = "menu";
+        openMatchMenu(match, startMatch);
       });
       return;
     }
@@ -171,6 +178,7 @@ function create() {
     this.time.delayedCall(TURN_PAUSE, () => {
       if (result === "leg") {
         nextLeg(match);
+        legNumber++;
         botState.missedDoubles = 0;
       } else {
         nextTurn(match);
@@ -248,10 +256,6 @@ function create() {
 
   this.input.on("pointerdown", (pointer) => {
     if (phase === "bot") setSpeed(SKIP_SPEED);
-    if (phase === "over") {
-      startMatch();
-      return;
-    }
     if (phase !== "aim") return;
 
     targetX = AIM_START_X;

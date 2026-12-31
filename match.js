@@ -7,12 +7,18 @@ function createMatch(names, startScore, legsToWin, starter) {
     legsToWin: legsToWin,
     starter: starter,
     current: starter,
+    legHistory: [], // ein Eintrag pro gespieltem Leg
     players: names.map((name) => ({
       name: name,
       remaining: startScore,
       legs: 0,
-      darts: 0,   // alle Darts im Match
-      scored: 0   // alle Punkte im Match
+      darts: 0,         // alle Darts im Match
+      scored: 0,        // alle Punkte im Match
+      legTurns: 0,      // Aufnahmen im aktuellen Leg
+      legDarts: 0,      // Darts im aktuellen Leg
+      turns: [],        // jede Aufnahme: { points, darts, legTurn }
+      doublesThrown: 0,
+      doublesHit: 0
     })),
     turn: null
   };
@@ -28,13 +34,32 @@ function startMatchTurn(match) {
   };
 }
 
+// Zählt dieser Dart als Versuch auf ein Doppel?
+// Bei Rest 50 nur, wenn er wirklich im Bull-Bereich landet
+function isDoubleAttempt(remaining, hit) {
+  if (remaining === 50) return hit.label === "Bullseye" || hit.label === "Single Bull";
+  return remaining <= 40 && remaining % 2 === 0;
+}
+
+function finishMatchTurn(match) {
+  const player = match.players[match.current];
+  player.legTurns++;
+  player.turns.push({
+    points: match.turn.total,
+    darts: match.turn.hits.length,
+    legTurn: player.legTurns
+  });
+}
+
 // Wertet einen Dart. Ergebnis: "next", "turnEnd", "bust", "leg" oder "match"
 function applyDart(match, hit) {
   const player = match.players[match.current];
   const turn = match.turn;
   const newRemaining = player.remaining - hit.points;
 
+  if (isDoubleAttempt(player.remaining, hit)) player.doublesThrown++;
   player.darts++;
+  player.legDarts++;
   turn.hits.push(hit.label);
 
   // Überworfen: unter 0, Rest 1 oder 0 ohne Double
@@ -42,6 +67,7 @@ function applyDart(match, hit) {
     player.scored -= turn.total;
     player.remaining = turn.startRemaining;
     turn.total = 0;
+    finishMatchTurn(match);
     return "bust";
   }
 
@@ -51,9 +77,20 @@ function applyDart(match, hit) {
 
   if (newRemaining === 0) {
     player.legs++;
+    player.doublesHit++;
+    finishMatchTurn(match);
+    match.legHistory.push({
+      winner: match.current,
+      darts: player.legDarts,
+      finish: turn.total,
+      loserRemaining: match.players[1 - match.current].remaining
+    });
     return player.legs === match.legsToWin ? "match" : "leg";
   }
-  return turn.hits.length === 3 ? "turnEnd" : "next";
+
+  if (turn.hits.length < 3) return "next";
+  finishMatchTurn(match);
+  return "turnEnd";
 }
 
 function nextTurn(match) {
@@ -63,7 +100,11 @@ function nextTurn(match) {
 
 // Neues Leg: Der Anwurf wechselt
 function nextLeg(match) {
-  match.players.forEach((player) => { player.remaining = match.startScore; });
+  match.players.forEach((player) => {
+    player.remaining = match.startScore;
+    player.legTurns = 0;
+    player.legDarts = 0;
+  });
   match.starter = 1 - match.starter;
   match.current = match.starter;
   startMatchTurn(match);
