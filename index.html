@@ -3,18 +3,56 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Darts</title>
+  <title>Dart Pro 2027</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div id="menu" hidden>
-    <div class="menu-box" id="result-view">
+  <div id="menu">
+    <!-- Hauptmenü -->
+    <div class="menu-box" id="main-view">
+      <h1>DART PRO <span>2027</span></h1>
+      <button class="primary" id="exhibition-button">Exhibition Match</button>
+    </div>
+
+    <!-- Spielmodus -->
+    <div class="menu-box" id="setup-view" hidden>
+      <h2>Exhibition Match</h2>
+      <h3>Sets (Best of)</h3>
+      <div class="choices">
+        <button data-setting="sets" data-value="1">1</button>
+        <button data-setting="sets" data-value="3">3</button>
+        <button data-setting="sets" data-value="5">5</button>
+        <button data-setting="sets" data-value="7">7</button>
+      </div>
+      <h3>Legs pro Set (Best of)</h3>
+      <div class="choices">
+        <button data-setting="legs" data-value="1">1</button>
+        <button data-setting="legs" data-value="3">3</button>
+        <button data-setting="legs" data-value="5">5</button>
+        <button data-setting="legs" data-value="7">7</button>
+      </div>
+      <p id="mode-summary"></p>
+      <button class="primary" id="start-button">Match starten</button>
+      <button id="setup-back-button">Zurück</button>
+    </div>
+
+    <!-- Pause -->
+    <div class="menu-box" id="pause-view" hidden>
+      <h2>Pause</h2>
+      <button class="primary" id="resume-button">Weiterspielen</button>
+      <button id="quit-button">Match beenden</button>
+    </div>
+
+    <!-- Ergebnis -->
+    <div class="menu-box" id="result-view" hidden>
       <h2 id="result-title"></h2>
       <div id="result-score"></div>
       <button class="primary" id="new-match-button">Neues Match</button>
       <button id="stats-button">Statistik</button>
+      <button id="main-menu-button">Hauptmenü</button>
     </div>
 
+    <!-- Statistik -->
     <div class="menu-box" id="stats-view" hidden>
       <div class="tabs">
         <button data-tab="stats">Statistik</button>

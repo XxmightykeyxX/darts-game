@@ -20,7 +20,6 @@ const TILT_FLAT = 0.45;  // flachster Pfeil
 const TILT_STEEP = 0.85; // steilster Pfeil
 
 const START_SCORE = 501;
-const LEGS_TO_WIN = 3; // 3 = Best of 5
 
 const HUMAN = 0;
 const COMPUTER = 1;
@@ -78,40 +77,60 @@ function create() {
     }).setOrigin(0.5);
   };
 
-  const legText = addText(GAME_WIDTH / 2, 40, "", "20px", "#9aa0ad");
+  const legText = addText(GAME_WIDTH / 2, 40, "", "18px", "#9aa0ad");
+  const pauseButton = addText(422, 40, "II", "24px", "#ffd700")
+    .setFontStyle("bold")
+    .setPadding(14, 10)
+    .setInteractive({ useHandCursor: true });
   const messageText = addText(GAME_WIDTH / 2, 545, "", "28px", "#ffffff");
   const turnText = addText(GAME_WIDTH / 2, 730, "", "24px", "#ffd700");
   const hintText = addText(GAME_WIDTH / 2, 772, "", "18px", "#9aa0ad");
 
   const panels = [115, 335].map((x) => ({
     box: this.add.rectangle(x, 640, 200, 130, 0x1b1b26).setStrokeStyle(3, 0x3a3a4a),
-    name: addText(x, 595, "", "20px", "#c7ccd6"),
-    legs: addText(x + 80, 595, "", "22px", "#ffd700"),
+    name: addText(x - 88, 595, "", "20px", "#c7ccd6").setOrigin(0, 0.5),
+    score: addText(x + 88, 595, "", "20px", "#ffd700").setOrigin(1, 0.5),
     remaining: addText(x, 640, "", "52px", "#ffffff"),
     average: addText(x, 685, "", "18px", "#9aa0ad")
   }));
 
+  // Alles, was nur während eines Matches zu sehen ist
+  const hud = [legText, pauseButton, messageText, turnText, hintText];
+  panels.forEach((panel) => hud.push(...Object.values(panel)));
+  const showHud = (isVisible) => hud.forEach((item) => item.setVisible(isVisible));
+  showHud(false);
+
   // ----- Spielstand -----
   let match = null;
+  let mode = null; // gewählter Spielmodus aus dem Menü
+  let popup = null;
   let botState = null;
   let darts = [];
   let bullOff = null; // läuft gerade das Ausbullen? { current, results }
   let bullDarts = []; // stecken beim Ausbullen, lenken aber nicht ab
-  let legNumber = 1;
-  let phase = "wait"; // "aim" = du wirfst, "bot" = Gegner wirft, "wait" = Pause, "menu" = Match vorbei
+  let phase = "menu"; // "aim" = du wirfst, "bot" = Gegner wirft, "wait" = Pause, "menu" = Menü ist offen
 
   const updateDisplay = () => {
     const active = bullOff ? bullOff.current : match.current;
     match.players.forEach((player, index) => {
       const isActive = index === active;
       panels[index].name.setText(player.name);
-      panels[index].legs.setText(player.legs);
+      panels[index].score.setText(
+        match.setsToWin > 1 ? "S" + player.sets + "  L" + player.legs : player.legs
+      );
       panels[index].remaining.setText(player.remaining);
       panels[index].average.setText("Average " + getAverage(player).toFixed(1));
       panels[index].box.setStrokeStyle(3, isActive ? 0xffd700 : 0x3a3a4a);
     });
 
-    legText.setText(bullOff ? "Ausbullen" : "Best of " + (match.legsToWin * 2 - 1) + "  ·  Leg " + legNumber);
+    const bestOf = (toWin) => "Best of " + (toWin * 2 - 1);
+    if (bullOff) {
+      legText.setText("Ausbullen");
+    } else if (match.setsToWin > 1) {
+      legText.setText(bestOf(match.setsToWin) + " Sets  ·  Set " + match.setNumber + "  ·  Leg " + match.legNumber);
+    } else {
+      legText.setText(bestOf(match.legsToWin) + "  ·  Leg " + match.legNumber);
+    }
 
     const turn = match.turn;
     turnText.setText(turn.hits.length === 0 ? "" : turn.hits.join("  ") + "  =  " + turn.total);
@@ -122,11 +141,19 @@ function create() {
     this.tweens.timeScale = speed;
   };
 
+  // Führt etwas später aus, aber nur, wenn dasselbe Match noch läuft
+  const later = (delay, action) => {
+    const currentMatch = match;
+    this.time.delayedCall(delay, () => {
+      if (match === currentMatch) action();
+    });
+  };
+
   // ----- Ablauf -----
   const startMatch = () => {
-    match = createMatch(["Du", OPPONENT.name], START_SCORE, LEGS_TO_WIN, HUMAN);
+    match = createMatch(["Du", OPPONENT.name], mode, HUMAN);
+    showHud(true);
     botState = createBotState(OPPONENT);
-    legNumber = 1;
     startBullOff(Phaser.Math.Between(0, 1)); // Zufall: wer zuerst aufs Bull wirft
   };
 
@@ -156,7 +183,7 @@ function create() {
       phase = "bot";
       messageText.setText(OPPONENT.name + " wirft aufs Bull");
       hintText.setText("");
-      this.time.delayedCall(BOT_DELAY, throwBotDart);
+      later(BOT_DELAY, throwBotDart);
     }
   };
 
@@ -177,7 +204,7 @@ function create() {
 
     // Der andere muss noch werfen
     if (bullOff.results.includes(null)) {
-      this.time.delayedCall(BOT_DELAY, () => {
+      later(BOT_DELAY, () => {
         bullOff.current = 1 - bullOff.current;
         beginBullThrow();
       });
@@ -192,7 +219,7 @@ function create() {
     if (winner === null) {
       messageText.setText("Gleichstand, noch mal!");
       const nextFirst = bullOff.current;
-      this.time.delayedCall(BULL_PAUSE, () => startBullOff(nextFirst));
+      later(BULL_PAUSE, () => startBullOff(nextFirst));
       return;
     }
 
@@ -200,9 +227,9 @@ function create() {
     updateDisplay();
     showBullDistances();
     messageText.setText(winner === HUMAN ? "Du fängst an!" : OPPONENT.name + " fängt an!");
-    this.time.delayedCall(BULL_PAUSE, () => {
+    later(BULL_PAUSE, () => {
       bullOff = null;
-      setStarter(match, winner);
+      setMatchStarter(match, winner);
       beginTurn();
     });
   };
@@ -222,7 +249,7 @@ function create() {
       messageText.setText(OPPONENT.name + " wirft");
       hintText.setText("Antippen zum Vorspulen");
       driftForm(OPPONENT, botState);
-      this.time.delayedCall(BOT_DELAY, throwBotDart);
+      later(BOT_DELAY, throwBotDart);
     }
   };
 
@@ -234,7 +261,7 @@ function create() {
 
     if (result === "next") {
       if (isHuman) phase = "aim";
-      else this.time.delayedCall(BOT_DELAY, throwBotDart);
+      else later(BOT_DELAY, throwBotDart);
       return;
     }
 
@@ -243,21 +270,21 @@ function create() {
       messageText.setText(isHuman ? "Du gewinnst!" : OPPONENT.name + " gewinnt!");
       hintText.setText("");
       setSpeed(1);
-      this.time.delayedCall(1200, () => {
+      later(1200, () => {
         phase = "menu";
-        openMatchMenu(match, startMatch);
+        openMatchMenu(match);
       });
       return;
     }
 
     if (result === "bust") messageText.setText(hit.label + ": Überworfen!");
     if (result === "leg") messageText.setText(isHuman ? "Leg für dich!" : "Leg für " + OPPONENT.name + "!");
+    if (result === "set") messageText.setText(isHuman ? "Set für dich!" : "Set für " + OPPONENT.name + "!");
 
     if (isHuman) phase = "wait";
-    this.time.delayedCall(TURN_PAUSE, () => {
-      if (result === "leg") {
+    later(TURN_PAUSE, () => {
+      if (result === "leg" || result === "set") {
         nextLeg(match);
-        legNumber++;
         botState.missedDoubles = 0;
       } else {
         nextTurn(match);
@@ -269,13 +296,14 @@ function create() {
   // ----- Wurf -----
   // Zeigt eine Ablenkung: Hinweis und Wackeln des getroffenen Pfeils
   const showDeflection = (hitDart) => {
-    const popup = addText(GAME_WIDTH / 2, BOARD_Y - 235, "Abgelenkt!", "26px", "#ff9800");
+    popup = addText(GAME_WIDTH / 2, BOARD_Y - 235, "Abgelenkt!", "26px", "#ff9800");
+    const currentPopup = popup;
     this.tweens.add({
-      targets: popup,
+      targets: currentPopup,
       alpha: 0,
       delay: 500,
       duration: 500,
-      onComplete: () => popup.destroy()
+      onComplete: () => currentPopup.destroy()
     });
     this.tweens.add({
       targets: hitDart,
@@ -299,7 +327,9 @@ function create() {
     dart.setAngle(stance.lean);
     darts.push(dart);
 
+    const currentMatch = match;
     flyDart(this, dart, landX, y, () => {
+      if (match !== currentMatch) return; // Match wurde beendet
       if (collision) showDeflection(collision.dart);
       if (bullOff) handleBullHit(landX, y);
       else handleHit(getHit(landX, y));
@@ -336,7 +366,11 @@ function create() {
   let targetY = AIM_START_Y;
   let stance = getStance(AIM_START_X, AIM_START_Y);
 
-  this.input.on("pointerdown", (pointer) => {
+  this.input.on("pointerdown", (pointer, touchedObjects) => {
+    if (touchedObjects.includes(pauseButton)) {
+      if (phase !== "menu") pauseMatch();
+      return;
+    }
     if (phase === "bot") setSpeed(SKIP_SPEED);
     if (phase !== "aim") return;
 
@@ -376,7 +410,34 @@ function create() {
     aimLine.setFillStyle(color, 0.6);
   });
 
-  startMatch();
+  // ----- Verbindung zum Menü -----
+  const pauseMatch = () => {
+    this.scene.pause(); // hält Wartezeiten und Animationen an
+    openMenu("pause-view");
+  };
+
+  const quitMatch = () => {
+    this.tweens.killAll();
+    clearBoard();
+    if (popup) popup.destroy();
+    match = null;
+    bullOff = null;
+    phase = "menu";
+    setSpeed(1);
+    showHud(false);
+    this.scene.resume();
+  };
+
+  // Diese Funktionen ruft menu.js auf
+  gameControls = {
+    start: (newMode) => {
+      mode = { startScore: START_SCORE, setsToWin: newMode.setsToWin, legsToWin: newMode.legsToWin };
+      startMatch();
+    },
+    restart: startMatch, // gleicher Modus noch mal
+    resume: () => this.scene.resume(),
+    quit: quitMatch
+  };
 }
 
 // ---------- Spiel starten ----------

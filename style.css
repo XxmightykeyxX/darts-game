@@ -4,6 +4,8 @@ html, body {
   overflow: hidden;
   overscroll-behavior: none;
   background: #111118;
+  -webkit-user-select: none;
+  user-select: none; /* beim Wischen keinen Text markieren */
 }
 
 canvas { touch-action: none; }
@@ -60,6 +62,16 @@ canvas { touch-action: none; }
 }
 
 .menu-box button.primary { background: #ffd700; color: #1b1b26; font-weight: bold; }
+
+.menu-box h1 { margin: 8px 0 28px; font-size: 40px; letter-spacing: 1px; }
+.menu-box h1 span { color: #ffd700; }
+.menu-box h3 { margin: 24px 0 8px; color: #b4b9c5; font-size: 16px; font-weight: normal; }
+
+.choices { display: flex; gap: 8px; }
+.choices button { margin-top: 0; }
+.choices button.active { background: #ffd700; color: #1b1b26; font-weight: bold; }
+
+#mode-summary { margin: 24px 0 12px; font-size: 16px; line-height: 1.4; }
 
 .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
 .tabs button { margin-top: 0; }

@@ -1,17 +1,24 @@
 // Regeln für ein Match, komplett ohne Grafik.
 // match.current ist 0 oder 1 und sagt, wer gerade wirft.
 
-function createMatch(names, startScore, legsToWin, starter) {
+// mode: { startScore, setsToWin, legsToWin }. legsToWin gilt pro Set
+function createMatch(names, mode, starter) {
   const match = {
-    startScore: startScore,
-    legsToWin: legsToWin,
-    starter: starter,
+    startScore: mode.startScore,
+    setsToWin: mode.setsToWin,
+    legsToWin: mode.legsToWin,
+    setNumber: 1,
+    legNumber: 1,
+    isSetOver: false,
+    setStarter: starter, // wer das aktuelle Set begonnen hat
+    starter: starter,    // wer das aktuelle Leg begonnen hat
     current: starter,
     legHistory: [], // ein Eintrag pro gespieltem Leg
     players: names.map((name) => ({
       name: name,
-      remaining: startScore,
-      legs: 0,
+      remaining: mode.startScore,
+      sets: 0,
+      legs: 0,          // gewonnene Legs im aktuellen Set
       darts: 0,         // alle Darts im Match
       scored: 0,        // alle Punkte im Match
       legTurns: 0,      // Aufnahmen im aktuellen Leg
@@ -51,7 +58,7 @@ function finishMatchTurn(match) {
   });
 }
 
-// Wertet einen Dart. Ergebnis: "next", "turnEnd", "bust", "leg" oder "match"
+// Wertet einen Dart. Ergebnis: "next", "turnEnd", "bust", "leg", "set" oder "match"
 function applyDart(match, hit) {
   const player = match.players[match.current];
   const turn = match.turn;
@@ -80,12 +87,18 @@ function applyDart(match, hit) {
     player.doublesHit++;
     finishMatchTurn(match);
     match.legHistory.push({
+      set: match.setNumber,
+      leg: match.legNumber,
       winner: match.current,
       darts: player.legDarts,
       finish: turn.total,
       loserRemaining: match.players[1 - match.current].remaining
     });
-    return player.legs === match.legsToWin ? "match" : "leg";
+
+    if (player.legs < match.legsToWin) return "leg";
+    player.sets++;
+    match.isSetOver = true;
+    return player.sets === match.setsToWin ? "match" : "set";
   }
 
   if (turn.hits.length < 3) return "next";
@@ -112,7 +125,8 @@ function getBullWinner(results) {
 }
 
 // Legt fest, wer das erste Leg beginnt
-function setStarter(match, starter) {
+function setMatchStarter(match, starter) {
+  match.setStarter = starter;
   match.starter = starter;
   match.current = starter;
   startMatchTurn(match);
@@ -124,14 +138,25 @@ function nextTurn(match) {
   startMatchTurn(match);
 }
 
-// Neues Leg: Der Anwurf wechselt
+// Neues Leg: Der Anwurf wechselt pro Leg und zusätzlich pro Set
 function nextLeg(match) {
+  if (match.isSetOver) {
+    match.isSetOver = false;
+    match.setNumber++;
+    match.legNumber = 1;
+    match.setStarter = 1 - match.setStarter;
+    match.starter = match.setStarter;
+    match.players.forEach((player) => { player.legs = 0; });
+  } else {
+    match.legNumber++;
+    match.starter = 1 - match.starter;
+  }
+
   match.players.forEach((player) => {
     player.remaining = match.startScore;
     player.legTurns = 0;
     player.legDarts = 0;
   });
-  match.starter = 1 - match.starter;
   match.current = match.starter;
   startMatchTurn(match);
 }

@@ -164,14 +164,15 @@ function getSituation(match) {
     remaining: player.remaining,
     dartsLeft: 3 - match.turn.hits.length,
     opponentRemaining: match.players[1 - match.current].remaining,
-    isMatchDart: player.legs === match.legsToWin - 1
+    isMatchDart: player.legs === match.legsToWin - 1 &&
+      player.sets === match.setsToWin - 1
   };
 }
 
 // ---------- Test in der Konsole ----------
 // Zwei gleiche Bots spielen ein Leg gegeneinander
 function simulateLeg(bot) {
-  const match = createMatch(["A", "B"], 501, 1, 0);
+  const match = createMatch(["A", "B"], { startScore: 501, setsToWin: 1, legsToWin: 1 }, 0);
   const states = [createBotState(bot), createBotState(bot)];
   driftForm(bot, states[0]);
 

@@ -1,12 +1,53 @@
-// Overlay-Menü nach dem Match. Das HTML steht in index.html, das Aussehen in style.css.
+// Alle Menüs. Das HTML steht in index.html, das Aussehen in style.css.
 
 const menu = document.getElementById("menu");
-const resultView = document.getElementById("result-view");
-const statsView = document.getElementById("stats-view");
+const views = document.querySelectorAll(".menu-box");
 const tabButtons = document.querySelectorAll("[data-tab]");
+const settingButtons = document.querySelectorAll("[data-setting]");
 
-let startNewMatch = null;
+let gameControls = null; // wird in script.js gesetzt, sobald das Spiel geladen ist
+const settings = { sets: 1, legs: 5 }; // jeweils "Best of"
 
+// ---------- Ansichten ----------
+function showView(id) {
+  views.forEach((view) => { view.hidden = view.id !== id; });
+}
+
+function openMenu(id) {
+  showView(id);
+  menu.hidden = false;
+}
+
+function closeMenu() {
+  menu.hidden = true;
+}
+
+// Kurzform: Klick auf einen Button mit einer Funktion verbinden
+function onClick(id, action) {
+  document.getElementById(id).addEventListener("click", action);
+}
+
+// ---------- Spielmodus ----------
+// Best of 5 heißt: 3 Siege reichen
+function getWinsNeeded(bestOf) {
+  return (bestOf + 1) / 2;
+}
+
+function updateSetup() {
+  settingButtons.forEach((button) => {
+    const isActive = settings[button.dataset.setting] === Number(button.dataset.value);
+    button.classList.toggle("active", isActive);
+  });
+
+  const sets = getWinsNeeded(settings.sets);
+  const legs = getWinsNeeded(settings.legs);
+  const legText = legs === 1 ? "1 Leg" : legs + " Legs";
+  document.getElementById("mode-summary").textContent = sets === 1
+    ? "Wer zuerst " + legText + " gewinnt, holt das Match."
+    : "Ein Set braucht " + legText + ". Wer zuerst " + sets + " Sets gewinnt, holt das Match.";
+}
+
+// ---------- Ergebnis und Statistik ----------
 // Baut eine Tabelle aus einer Kopfzeile und einer Liste von Zeilen
 function fillTable(table, header, rows) {
   table.replaceChildren();
@@ -28,20 +69,17 @@ function showTab(name) {
   });
 }
 
-function showView(view) {
-  resultView.hidden = view !== resultView;
-  statsView.hidden = view !== statsView;
-}
-
 // Wird am Ende eines Matches aufgerufen
-function openMatchMenu(match, onNewMatch) {
+function openMatchMenu(match) {
   const [left, right] = match.players;
+  const hasSets = match.setsToWin > 1;
   const winner = match.legHistory[match.legHistory.length - 1].winner;
-  startNewMatch = onNewMatch;
 
   document.getElementById("result-title").textContent =
     winner === 0 ? "Du gewinnst!" : match.players[winner].name + " gewinnt!";
-  document.getElementById("result-score").textContent = left.legs + " : " + right.legs;
+  document.getElementById("result-score").textContent = hasSets
+    ? left.sets + " : " + right.sets
+    : left.legs + " : " + right.legs;
 
   fillTable(
     document.getElementById("stats-table"),
@@ -50,9 +88,9 @@ function openMatchMenu(match, onNewMatch) {
   );
   fillTable(
     document.getElementById("legs-table"),
-    ["Leg", "Gewinner", "Darts", "Finish", "Rest Gegner"],
-    match.legHistory.map((leg, index) => [
-      index + 1,
+    [hasSets ? "Set/Leg" : "Leg", "Gewinner", "Darts", "Finish", "Rest Gegner"],
+    match.legHistory.map((leg) => [
+      hasSets ? leg.set + " / " + leg.leg : leg.leg,
       match.players[leg.winner].name,
       leg.darts,
       leg.finish,
@@ -61,17 +99,50 @@ function openMatchMenu(match, onNewMatch) {
   );
 
   showTab("stats");
-  showView(resultView);
-  menu.hidden = false;
+  openMenu("result-view");
 }
 
 // ---------- Buttons ----------
-document.getElementById("new-match-button").addEventListener("click", () => {
-  menu.hidden = true;
-  startNewMatch();
+onClick("exhibition-button", () => showView("setup-view"));
+onClick("setup-back-button", () => showView("main-view"));
+
+onClick("start-button", () => {
+  if (!gameControls) return; // Spiel lädt noch
+  closeMenu();
+  gameControls.start({
+    setsToWin: getWinsNeeded(settings.sets),
+    legsToWin: getWinsNeeded(settings.legs)
+  });
 });
-document.getElementById("stats-button").addEventListener("click", () => showView(statsView));
-document.getElementById("back-button").addEventListener("click", () => showView(resultView));
+
+onClick("resume-button", () => {
+  closeMenu();
+  gameControls.resume();
+});
+onClick("quit-button", () => {
+  gameControls.quit();
+  showView("main-view");
+});
+
+onClick("new-match-button", () => {
+  closeMenu();
+  gameControls.restart();
+});
+onClick("stats-button", () => showView("stats-view"));
+onClick("back-button", () => showView("result-view"));
+onClick("main-menu-button", () => {
+  gameControls.quit();
+  showView("main-view");
+});
+
+settingButtons.forEach((button) => {
+  button.addEventListener("click", () => {
+    settings[button.dataset.setting] = Number(button.dataset.value);
+    updateSetup();
+  });
+});
 tabButtons.forEach((button) => {
   button.addEventListener("click", () => showTab(button.dataset.tab));
 });
+
+updateSetup();
