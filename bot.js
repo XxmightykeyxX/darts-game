@@ -1,7 +1,7 @@
 // ---------- Bot-Profile ----------
 const BOTS = {
   semiPro: {
-    name: "Halbprofi",
+    name: "Night Owl",
     spread: 11,      // Streuung in mm: kleiner = genauer
     daySwing: 0.07,   // Tagesform: gilt das ganze Match
     formSwing: 0.1,   // Phasen innerhalb des Matches
@@ -50,6 +50,16 @@ const TWO_DART_CHECKOUTS = { 110: "T20 BULL", 107: "T19 BULL", 104: "T18 BULL", 
 
 // Reste, die sich mit drei Darts nicht auschecken lassen
 const BOGEY_NUMBERS = [169, 168, 166, 165, 163, 162, 159];
+
+// Finishweg als Liste, zum Beispiel ["T20", "T14", "D11"]. null = mit diesen Darts nicht machbar
+function getCheckoutRoute(remaining, dartsLeft) {
+  if (remaining <= 40 && remaining % 2 === 0) return ["D" + remaining / 2];
+  if (remaining === 50 && dartsLeft === 1) return ["BULL"];
+
+  const table = dartsLeft === 2 && TWO_DART_CHECKOUTS[remaining] ? TWO_DART_CHECKOUTS : CHECKOUTS;
+  const route = table[remaining] ? table[remaining].split(" ") : null;
+  return route && route.length <= dartsLeft ? route : null;
+}
 
 // ---------- Entscheiden ----------
 function chooseTarget(remaining, dartsLeft, opponentRemaining) {
