@@ -1,9 +1,8 @@
 // Pfeile im Spiel: Flug, Einschlag und Schatten. Wie ein Dart aussieht, steht in dart-model.js.
 
-// halfWidth = halbe Breite des Barrels in Pixeln, nur für die Kollision
 const DART_TYPES = {
-  brass:    { halfWidth: 5,   setup: DART_SETUPS.rookie },
-  tungsten: { halfWidth: 3.5, setup: DART_SETUPS.nightOwl }
+  brass:    { setup: DART_SETUPS.rookie },
+  tungsten: { setup: DART_SETUPS.nightOwl }
 };
 
 const FLIGHT_TIME = 300;       // Flugdauer in ms
@@ -12,14 +11,42 @@ const FLIGHT_ARC = 34;         // Höhe des Wurfbogens in Pixeln
 const FLIGHT_SPIN = 150;       // Drehung um die eigene Achse in Grad
 const FLIGHT_DROP = 0.5;       // wie stark das Heck beim Loslassen nach unten hängt
 const WOBBLE_TIME = 320;       // Nachzittern in ms
+const SWING_TIME = 260;        // so lange schwenkt ein angestoßener Dart, in ms
 const STUCK_DEPTH = 7;         // so tief steckt die Spitze, in mm
-const STUCK_TILT = 0.57;       // macht aus tilt die sichtbare Länge des steckenden Darts
-const GAME_EYE_DISTANCE = 900; // in mm, kleiner = Flights wirken größer
+const GAME_EYE_DISTANCE = 2370; // vom Oche bis zur Scheibe, in mm
+const MAX_VIEW_ANGLE = 20;     // Blick von ganz außen am Oche, in Grad (echt wären es etwa 14)
 const GAME_BRIGHTNESS = 1.4;   // heller als in der Vorschau, damit er auf der Scheibe auffällt
 const SHADOW_SHIFT = [0.24, 0.36]; // Schatten nach rechts und unten
 const SHADOW_ALPHA = 0.38;
 const BAKE_QUALITY = 4;        // Bildpunkte pro Pixel im fertigen Bild
 
+// ---------- Blickwinkel ----------
+// side: -1 = ganz links am Oche, 1 = ganz rechts
+const getViewAngle = (side) => side * MAX_VIEW_ANGLE;
+
+// Wo das Auge ist, in mm von einer Stelle der Scheibe aus: [rechts, oben, davor]
+function getEye(x, y, side) {
+  const angle = Phaser.Math.DegToRad(getViewAngle(side));
+  return [
+    Math.sin(angle) * GAME_EYE_DISTANCE - (x - BOARD_X) / BOARD_SCALE,
+    (y - BOARD_Y) / BOARD_SCALE, // das Auge ist auf Höhe des Bulls
+    Math.cos(angle) * GAME_EYE_DISTANCE
+  ];
+}
+
+// Wo man das Ende eines Darts sieht, der in x, y steckt
+function getTailPosition(x, y, stance, side) {
+  const eye = getEye(x, y, side);
+  const length = 120; // etwa bis zur Mitte des Flights, in mm
+  const height = Math.sqrt(1 - stance.right ** 2 - stance.up ** 2) * length;
+  const size = eye[2] / (eye[2] - height);
+  return {
+    x: x + (eye[0] + (stance.right * length - eye[0]) * size) * BOARD_SCALE,
+    y: y - (eye[1] + (stance.up * length - eye[1]) * size) * BOARD_SCALE
+  };
+}
+
+// ---------- Darts ----------
 // Jedes Modell wird nur einmal berechnet
 const dartModels = new Map();
 function getDartModel(setup) {
@@ -27,77 +54,91 @@ function getDartModel(setup) {
   return dartModels.get(setup);
 }
 
-// Erstellt einen Dart. Die Spitze ist der Nullpunkt
-function createDart(scene, type) {
+// Erstellt einen Dart. Die Spitze ist der Nullpunkt, stance sagt, wie er stecken wird
+function createDart(scene, type, stance) {
   const flying = scene.add.graphics();
   const dart = scene.add.container(AIM_START_X, GAME_HEIGHT + 40, [flying]);
   dart.flying = flying;
   dart.model = getDartModel(type.setup);
+  dart.stance = stance;
   dart.roll = Phaser.Math.Between(0, 359); // wie die Flügel am Ende stehen
-  dart.lean = 0;
-  dart.tilt = 0.65;
+  dart.rotation3D = getDartRotation(stance.right, stance.up, dart.roll); // zählt für die Kollision
+  dart.drawnRotation = dart.rotation3D;                                  // so ist er gerade zu sehen
   return dart;
 }
 
-// right, up: wohin das Heck auf dem Bildschirm zeigt, 0 = genau auf dich zu, 1 = ganz quer
-function getDartPose(right, up, roll) {
-  const length = Math.min(1, Math.hypot(right, up));
+// right, up: wohin das Heck zeigt, 0 = gerade aus der Scheibe heraus, 1 = ganz quer
+function getDartRotation(right, up, roll) {
   const turn = Phaser.Math.RadToDeg(Math.atan2(-right, up));
-  const tilt = Phaser.Math.RadToDeg(Math.asin(length));
-  return { turn: turn, upright: multiplyRotation(createRotation("x", -tilt), createRotation("z", roll - turn)) };
+  const tilt = Phaser.Math.RadToDeg(Math.asin(Math.min(1, Math.hypot(right, up))));
+  return multiplyRotation(
+    createRotation("z", turn),
+    multiplyRotation(createRotation("x", -tilt), createRotation("z", roll - turn))
+  );
 }
 
-// Der steckende Dart bewegt sich nicht mehr, also wird er einmal gezeichnet und als Bild behalten.
-// Das Bild steht aufrecht, die seitliche Neigung macht dart.angle
+// Der steckende Dart bewegt sich nicht, also wird er gezeichnet und als Bild behalten.
+// redraw zeichnet ihn neu, wenn sich der Blickwinkel ändert
 let dartImageCount = 0;
 function createDartImage(scene, box, quality, draw) {
   const key = "dart-" + dartImageCount++;
   const texture = scene.textures.addDynamicTexture(key, box.width * quality, box.height * quality);
-  const graphics = scene.make.graphics({}, false);
-  draw(graphics, { x: -box.left * quality, y: -box.top * quality, scale: BOARD_SCALE * quality });
-  texture.draw(graphics);
-  graphics.destroy();
-
   const image = scene.add.image(0, 0, key)
     .setOrigin(-box.left / box.width, -box.top / box.height)
     .setScale(1 / quality);
+
+  image.redraw = () => {
+    const graphics = scene.make.graphics({}, false);
+    draw(graphics, { x: -box.left * quality, y: -box.top * quality, scale: BOARD_SCALE * quality });
+    texture.clear();
+    texture.draw(graphics);
+    graphics.destroy();
+  };
   image.once("destroy", () => {
     if (scene.textures.exists(key)) scene.textures.remove(key); // Speicher wieder freigeben
   });
+  image.redraw();
   return image;
 }
 
-function addStuckImages(scene, dart, pose) {
-  const stuck = { rotation: pose.upright, pivot: STUCK_DEPTH, hideBefore: STUCK_DEPTH };
+// x, y: wo der Dart stecken wird
+function addStuckImages(scene, dart, x, y) {
 
-  // Der Schatten fällt immer gleich, egal wie der Dart geneigt ist
-  const angle = Phaser.Math.DegToRad(-dart.lean);
-  const shift = [
-    SHADOW_SHIFT[0] * Math.cos(angle) - SHADOW_SHIFT[1] * Math.sin(angle),
-    SHADOW_SHIFT[0] * Math.sin(angle) + SHADOW_SHIFT[1] * Math.cos(angle)
-  ];
-  dart.shadow = createDartImage(scene, { left: -90, top: -90, width: 180, height: 180 }, 1.5, (graphics, place) => {
-    drawDartShadow(graphics, dart.model, { ...stuck, ...place }, shift);
+  const getStuckView = () => ({ rotation: dart.drawnRotation, pivot: STUCK_DEPTH, hideBefore: STUCK_DEPTH });
+
+  // Der Schatten liegt auf der Scheibe und hängt nicht vom Blickwinkel ab
+  dart.shadow = createDartImage(scene, { left: -80, top: -90, width: 215, height: 180 }, 1.5, (graphics, place) => {
+    drawDartShadow(graphics, dart.model, { ...getStuckView(), ...place }, SHADOW_SHIFT);
   }).setAlpha(SHADOW_ALPHA).setVisible(false);
 
-  dart.body = createDartImage(scene, { left: -40, top: -100, width: 80, height: 120 }, BAKE_QUALITY, (graphics, place) => {
+  dart.body = createDartImage(scene, { left: -130, top: -125, width: 260, height: 185 }, BAKE_QUALITY, (graphics, place) => {
     drawDartModel(graphics, dart.model, {
-      ...stuck, ...place, eyeDistance: GAME_EYE_DISTANCE, brightness: GAME_BRIGHTNESS, sideStep: 2, lightTurn: dart.lean
+      ...getStuckView(), ...place, eye: getEye(x, y, dart.viewSide), brightness: GAME_BRIGHTNESS, sideStep: 2
     });
   }).setVisible(false);
 
   dart.add([dart.shadow, dart.body]);
 }
 
+// Von wo aus gerade geschaut wird. Steckende Darts werden dafür neu gezeichnet
+let currentViewSide = 0;
+function updateDartView(darts, side) {
+  currentViewSide = side;
+  darts.forEach((dart) => {
+    if (!dart.body || dart.viewSide === side) return;
+    dart.viewSide = side;
+    dart.body.redraw();
+  });
+}
+
 // Lässt den Dart fliegen und ruft bei der Landung onLand auf
 function flyDart(scene, dart, x, y, onLand) {
   const startX = dart.x;
   const startY = dart.y;
-  const lean = Phaser.Math.DegToRad(dart.lean);
-  const endRight = Math.sin(lean) * dart.tilt * STUCK_TILT;
-  const endUp = Math.cos(lean) * dart.tilt * STUCK_TILT;
-  addStuckImages(scene, dart, getDartPose(endRight, endUp, dart.roll));
-  dart.setAngle(0);
+  const { right, up: endUp } = dart.stance;
+  dart.viewSide = currentViewSide;
+  addStuckImages(scene, dart, x, y);
+  const eye = getEye(x, y, dart.viewSide);
 
   const drawFlying = (t) => {
     // Perspektive: erst kommt er schnell von dir weg, dann wird er scheinbar langsamer
@@ -110,14 +151,13 @@ function flyDart(scene, dart, x, y, onLand) {
 
     // Das Heck hängt erst nach unten und steigt dann bis zur Endlage
     const up = Phaser.Math.Linear(-FLIGHT_DROP, endUp, Phaser.Math.Easing.Sine.Out(t));
-    const pose = getDartPose(endRight, up, dart.roll - FLIGHT_SPIN * (1 - t));
     dart.flying.clear();
     drawDartModel(dart.flying, dart.model, {
       x: 0, y: 0,
       scale: BOARD_SCALE * size,
-      rotation: multiplyRotation(createRotation("z", pose.turn), pose.upright),
+      rotation: getDartRotation(right, up, dart.roll - FLIGHT_SPIN * (1 - t)),
       pivot: STUCK_DEPTH,
-      eyeDistance: GAME_EYE_DISTANCE,
+      eye: eye,
       brightness: GAME_BRIGHTNESS,
       sideStep: 2
     });
@@ -130,7 +170,8 @@ function flyDart(scene, dart, x, y, onLand) {
     duration: FLIGHT_TIME,
     onUpdate: (tween) => { if (dart.active) drawFlying(tween.getValue()); },
     onComplete: () => {
-      dart.setPosition(x, y).setAngle(dart.lean);
+      if (!dart.active) return; // Match mitten im Flug beendet
+      dart.setPosition(x, y);
       dart.flying.destroy();
       dart.body.setVisible(true);
       dart.shadow.setVisible(true);
@@ -140,10 +181,10 @@ function flyDart(scene, dart, x, y, onLand) {
   });
 }
 
-// Einschlag: Der Dart federt nach und kommt schnell zur Ruhe
+// Einschlag oder angestoßen: Der Dart federt nach und kommt schnell zur Ruhe
 function wobbleDart(scene, dart) {
-  const bodyScale = dart.body.scaleY;
-  const shadowScale = dart.shadow.scaleY;
+  const bodyScale = 1 / BAKE_QUALITY;
+  const shadowScale = dart.shadow.scaleX;
   scene.tweens.addCounter({
     from: 0,
     to: 1,
@@ -152,9 +193,33 @@ function wobbleDart(scene, dart) {
       if (!dart.active) return;
       const t = tween.getValue();
       const swing = Math.sin(t * Math.PI * 6) * (1 - t) * (1 - t);
-      dart.setAngle(dart.lean + swing * 3);
+      dart.setAngle(swing * 3);
       dart.body.scaleY = bodyScale * (1 + swing * 0.14);
       dart.shadow.scaleY = shadowScale * (1 + swing * 0.05);
     }
+  });
+}
+
+// Ein Dart wurde angestoßen: Sein Heck schwenkt in die neue Lage und federt dabei kurz über
+function swingDart(scene, dart, stance) {
+  const from = dart.stance;
+  dart.stance = stance;
+  dart.rotation3D = getDartRotation(stance.right, stance.up, dart.roll);
+
+  const draw = (t) => {
+    if (!dart.active) return;
+    const right = Phaser.Math.Linear(from.right, stance.right, t);
+    const up = Phaser.Math.Linear(from.up, stance.up, t);
+    dart.drawnRotation = getDartRotation(right, up, dart.roll);
+    dart.body.redraw();
+    dart.shadow.redraw();
+  };
+  scene.tweens.addCounter({
+    from: 0,
+    to: 1,
+    duration: SWING_TIME,
+    ease: "Back.easeOut",
+    onUpdate: (tween) => draw(tween.getValue()),
+    onComplete: () => draw(1)
   });
 }

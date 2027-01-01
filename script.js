@@ -16,9 +16,10 @@ const SWAY = 35; // Zittern in Pixeln
 const AIM_COLOR = 0x00e5ff;
 const BLOCKED_COLOR = 0xff9800;
 
-const MAX_LEAN = 25;     // größte seitliche Neigung in Grad
-const TILT_FLAT = 0.55;  // flachster Pfeil
-const TILT_STEEP = 0.75; // steilster Pfeil
+const TILT_LOW = 18;     // so viel Grad hängt das Heck mindestens nach oben
+const TILT_HIGH = 25;    // und so viel höchstens
+const AIM_SPREAD = 1.5;  // seitliche Abweichung in Grad
+const VIEW_TIME = 250;   // so lange dreht sich der Blick beim Schritt zur Seite, in ms
 const STEP_SIZE = 0.5;   // wie weit ein Tipp auf die kleinen Pfeile nachrückt
 
 const START_SCORE = 501;
@@ -59,12 +60,11 @@ function getHit(x, y) {
 
 // ---------- Standposition ----------
 // side: -1 = ganz links am Oche, 0 = Mitte, 1 = ganz rechts
+// right, up: Das Heck des Pfeils zeigt dorthin, wo er herkommt, also zum Werfer
 function getStance(side) {
-  return {
-    side: side,
-    lean: side * MAX_LEAN + Phaser.Math.Between(-4, 4),
-    tilt: Phaser.Math.FloatBetween(TILT_FLAT, TILT_STEEP)
-  };
+  const turn = Phaser.Math.DegToRad(getViewAngle(side) + Phaser.Math.FloatBetween(-AIM_SPREAD, AIM_SPREAD));
+  const tilt = Phaser.Math.DegToRad(Phaser.Math.FloatBetween(TILT_LOW, TILT_HIGH));
+  return { side: side, right: Math.sin(turn) * Math.cos(tilt), up: Math.sin(tilt) };
 }
 
 // ---------- Scene ----------
@@ -250,6 +250,27 @@ function create() {
     beginBullThrow();
   };
 
+  // ----- Blickwinkel -----
+  // Man schaut immer von dort, wo der Werfer steht
+  let viewSide = 0;
+  let viewTween = null;
+  const applyView = (side) => {
+    viewSide = side;
+    stage.setViewAngle(getViewAngle(side));
+    updateDartView([...darts, ...bullDarts], side);
+  };
+  const moveViewTo = (side) => {
+    if (viewTween) viewTween.stop();
+    viewTween = this.tweens.addCounter({
+      from: viewSide,
+      to: side,
+      duration: VIEW_TIME,
+      ease: "Sine.easeOut",
+      onUpdate: guard(() => applyView(viewTween.getValue())),
+      onComplete: guard(() => applyView(side))
+    });
+  };
+
   const takeDart = () => {
     const dart = darts.length > 0 ? darts.pop() : bullDarts.pop();
     if (dart) dart.destroy();
@@ -296,6 +317,7 @@ function create() {
     const isHuman = getActivePlayer() === HUMAN;
     phase = "move";
     setSpeed(1);
+    applyView(sides[getActivePlayer()]);
     fade(standHud, false);
     showStageText("");
     messageText.setText(texts.board);
@@ -471,34 +493,29 @@ function create() {
   const showDeflection = (hitDart) => {
     const popup = addPopup(BOARD_Y - 220, "Abgelenkt!", "26px", "#ff9800");
     this.tweens.add({ targets: popup, alpha: 0, delay: 500, duration: 500, onComplete: () => removePopup(popup) });
-    this.tweens.add({
-      targets: hitDart,
-      angle: hitDart.lean + 6,
-      duration: 50,
-      yoyo: true,
-      repeat: 2
-    });
+    wobbleDart(this, hitDart);
   };
 
   // ----- Wurf -----
   // Für beide Spieler gleich: fliegen, eventuell ablenken, werten
   const throwDart = (x, y, stance, type) => {
-    const collision = findCollision(x, y, stance, type.halfWidth, darts);
-    const landX = collision ? x + collision.shiftX : x;
+    const collision = findCollision(x, y, stance, type, darts);
+    const deflection = collision ? getDeflection(collision, x, y, stance, type) : null;
+    const landX = deflection ? deflection.x : x;
+    const landY = deflection ? deflection.y : y;
 
-    const dart = createDart(this, type);
+    const dart = createDart(this, type, stance);
     world.add(dart);
-    dart.x = AIM_START_X + stance.side * 120;
-    dart.lean = stance.lean;
-    dart.tilt = stance.tilt;
-    dart.halfWidth = type.halfWidth;
-    dart.setAngle(stance.lean);
     darts.push(dart);
 
-    flyDart(this, dart, landX, y, guard(() => {
-      if (collision) showDeflection(collision.dart);
-      if (bullOff) handleBullHit(landX, y);
-      else handleHit(getHit(landX, y));
+    flyDart(this, dart, landX, landY, guard(() => {
+      if (deflection) {
+        showDeflection(collision.dart);
+        swingDart(this, dart, deflection.stance);
+        swingDart(this, collision.dart, deflection.otherStance);
+      }
+      if (bullOff) handleBullHit(landX, landY);
+      else handleHit(getHit(landX, landY));
     }));
   };
 
@@ -527,6 +544,13 @@ function create() {
   let targetY = AIM_START_Y;
   let stance = getStance(0);
 
+  const updateAimLine = () => {
+    const tail = getTailPosition(aim.x, aim.y, stance, viewSide);
+    aimLine.setPosition(aim.x, aim.y);
+    aimLine.rotation = Math.atan2(tail.x - aim.x, aim.y - tail.y);
+    aimLine.scaleY = Phaser.Math.Distance.BetweenPoints(aim, tail) / aimLine.height;
+  };
+
   // Fingerposition auf dem Bildschirm -> Stand am Oche
   const followFinger = (pointer) => {
     sides[HUMAN] = Phaser.Math.Clamp((pointer.x / RESOLUTION - GAME_WIDTH / 2) / STAND_RANGE, -1, 1);
@@ -536,6 +560,7 @@ function create() {
   const stepAside = (direction) => {
     sides[HUMAN] = Phaser.Math.Clamp(sides[HUMAN] + direction * STEP_SIZE, -1, 1);
     const words = sides[HUMAN] < -0.1 ? "links" : sides[HUMAN] > 0.1 ? "rechts" : "in der Mitte";
+    moveViewTo(sides[HUMAN]);
     hintText.setText("Du stehst " + words + " (" + Math.round(sides[HUMAN] * 100) + " %)");
   };
 
@@ -562,8 +587,8 @@ function create() {
     stance = getStance(sides[HUMAN]);
 
     aim.setPosition(targetX, targetY).setVisible(true);
-    aimLine.setPosition(targetX, targetY).setAngle(stance.lean).setVisible(true);
-    aimLine.scaleY = stance.tilt;
+    updateAimLine();
+    aimLine.setVisible(true);
   });
 
   this.input.on("pointermove", (pointer) => {
@@ -586,10 +611,10 @@ function create() {
     if (!aim.visible) return;
     aim.x = targetX + Math.sin(time * 0.0023) * SWAY;
     aim.y = targetY + Math.sin(time * 0.0031) * SWAY;
-    aimLine.setPosition(aim.x, aim.y);
+    updateAimLine();
 
     // Orange, wenn ein Pfeil im Weg ist
-    const blocked = findCollision(aim.x, aim.y, stance, PLAYER_DART.halfWidth, darts);
+    const blocked = findCollision(aim.x, aim.y, stance, PLAYER_DART, darts);
     const color = blocked ? BLOCKED_COLOR : AIM_COLOR;
     aim.setStrokeStyle(3, color);
     aimLine.setFillStyle(color, 0.6);

@@ -332,24 +332,17 @@ function createWing(setup, flight, index, flightStart) {
 // ---------- Zeichnen ----------
 // view: { x, y, scale (Pixel pro mm), rotation } und wahlweise
 //   pivot       = Stelle auf der Achse, die bei x, y liegt (sonst die Mitte)
-//   eyeDistance = Abstand des Auges
+//   eye         = [rechts, oben, davor] in mm von x, y aus: wo das Auge ist
 //   hideBefore  = bis hierhin steckt der Dart in der Scheibe und wird nicht gezeichnet
 //   sideStep    = 2 zeichnet nur jede zweite Ecke, das reicht für kleine Darts
 //   brightness  = über 1 wird der Dart heller
-//   lightTurn   = dreht das Licht, falls das fertige Bild später noch gedreht wird (Grad)
 function drawDartModel(graphics, model, view) {
   const r = view.rotation;
   const middle = view.pivot === undefined ? model.length / 2 : view.pivot;
-  const eyeDistance = view.eyeDistance || EYE_DISTANCE;
+  const eye = view.eye || [0, 0, EYE_DISTANCE];
   const brightness = view.brightness || 1;
   const sideStep = view.sideStep || 1;
   const sideCount = DART_SIDES / sideStep;
-  const turnLight = ([x, y, z]) => {
-    const t = createRotation("z", view.lightTurn || 0);
-    return [t[0] * x + t[1] * y, t[3] * x + t[4] * y, z];
-  };
-  const keyLight = turnLight(KEY_LIGHT);
-  const rimLight = turnLight(RIM_LIGHT);
 
   const rotate = (x, y, z) => [
     r[0] * x + r[1] * y + r[2] * z,
@@ -359,24 +352,29 @@ function drawDartModel(graphics, model, view) {
   // Punkt am Dart -> Punkt im Raum und auf dem Bildschirm
   const project = (x, y, z) => {
     const space = rotate(x, y, z - middle);
-    const size = view.scale * eyeDistance / (eyeDistance - space[2]);
-    return { space: space, x: view.x + space[0] * size, y: view.y - space[1] * size };
+    // Gerade vom Auge durch den Punkt bis zur Scheibe
+    const size = eye[2] / (eye[2] - space[2]);
+    return {
+      space: space,
+      x: view.x + (eye[0] + (space[0] - eye[0]) * size) * view.scale,
+      y: view.y - (eye[1] + (space[1] - eye[1]) * size) * view.scale
+    };
   };
   // Größer als 0 heißt: Die Fläche zeigt zum Auge
   const facesEye = (normal, point) =>
-    -normal[0] * point.space[0] - normal[1] * point.space[1] + normal[2] * (eyeDistance - point.space[2]);
+    normal[0] * (eye[0] - point.space[0]) + normal[1] * (eye[1] - point.space[1]) + normal[2] * (eye[2] - point.space[2]);
 
   // Farbe einer Stelle aus Material, Richtung der Oberfläche und Licht
   const getColor = (surface, color, normal, point, shade = 1) => {
-    const eye = normalize([-point.space[0], -point.space[1], eyeDistance - point.space[2]]);
+    const toEye = normalize(eye.map((value, i) => value - point.space[i]));
     const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    const turned = 2 * dot(normal, eye);
-    const mirror = [turned * normal[0] - eye[0], turned * normal[1] - eye[1], turned * normal[2] - eye[2]];
+    const turned = 2 * dot(normal, toEye);
+    const mirror = [turned * normal[0] - toEye[0], turned * normal[1] - toEye[1], turned * normal[2] - toEye[2]];
 
-    const light = Math.max(0, dot(normal, keyLight)) + 0.35 * Math.max(0, dot(normal, rimLight));
+    const light = Math.max(0, dot(normal, KEY_LIGHT)) + 0.35 * Math.max(0, dot(normal, RIM_LIGHT));
     const sky = Math.max(0, 0.25 + 0.75 * mirror[1]); // oben hell, unten dunkel wie in einer Halle
-    const gloss = surface.gloss * (Math.max(0, dot(mirror, keyLight)) ** surface.sharpness
-      + 0.45 * Math.max(0, dot(mirror, rimLight)) ** surface.sharpness);
+    const gloss = surface.gloss * (Math.max(0, dot(mirror, KEY_LIGHT)) ** surface.sharpness
+      + 0.45 * Math.max(0, dot(mirror, RIM_LIGHT)) ** surface.sharpness);
     const strength = (surface.ambient + surface.diffuse * light + surface.metal * sky * sky) * shade * brightness;
 
     const mix = (shift) => Math.min(255, Math.round(((color >> shift) & 255) * strength + 255 * gloss * shade));
@@ -493,9 +491,9 @@ function drawDartModel(graphics, model, view) {
 
   // ----- Reihenfolge: was weiter weg ist, zuerst -----
   // Auge in den Maßen des Darts
-  const eyeX = r[6] * eyeDistance;
-  const eyeY = r[7] * eyeDistance;
-  const eyeZ = r[8] * eyeDistance + middle;
+  const eyeX = r[0] * eye[0] + r[3] * eye[1] + r[6] * eye[2];
+  const eyeY = r[1] * eye[0] + r[4] * eye[1] + r[7] * eye[2];
+  const eyeZ = r[2] * eye[0] + r[5] * eye[1] + r[8] * eye[2] + middle;
   const byDistance = (a, b) => Math.abs((b.start + b.end) / 2 - eyeZ) - Math.abs((a.start + a.end) / 2 - eyeZ);
 
   const drawBody = () => model.body.filter((ring) => ring.end > (view.hideBefore || 0)).sort(byDistance).forEach(drawRing);

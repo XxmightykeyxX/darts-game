@@ -370,6 +370,18 @@ function createStage(scene, layer, venue, looks) {
   };
 
   // ---------- Kamera ----------
+  let viewAngle = 0; // Blickwinkel von der Seite in Grad, wirkt nur nah an der Scheibe
+  // Wer schräg schaut, sieht die Scheibe etwas schmaler. Phaser zoomt immer gleichmäßig,
+  // deshalb wird das fertige Kamerabild vor dem Zeichnen seitlich zur Mitte hin gestaucht
+  camera.on(Phaser.Cameras.Scene2D.Events.PRE_RENDER, () => {
+    const squeeze = Math.cos(Phaser.Math.DegToRad(viewAngle * view));
+    const matrix = camera.matrix.matrix;
+    const middle = camera.x + camera.width / 2;
+    matrix[0] *= squeeze;
+    matrix[2] *= squeeze;
+    matrix[4] = middle + (matrix[4] - middle) * squeeze;
+  });
+
   const setView = (value) => {
     view = value;
     const zoom = WIDE_ZOOM * Math.pow(1 / WIDE_ZOOM, value); // gleichmäßig wirkender Zoom
@@ -436,6 +448,7 @@ function createStage(scene, layer, venue, looks) {
     screens.flat().forEach((emblem) => emblem.setAlpha(0));
     sheets.forEach((sheet) => sheet.setText(""));
     actors.list.filter((item) => !players.includes(item)).forEach((item) => item.destroy());
+    viewAngle = 0;
     setView(0);
   };
   reset();
@@ -443,6 +456,7 @@ function createStage(scene, layer, venue, looks) {
   return {
     zoomIn: (duration, onComplete) => moveView(1, duration, onComplete),
     zoomOut: (duration, onComplete) => moveView(0, duration, onComplete),
+    setViewAngle: (angle) => { viewAngle = angle; },
     changePlayer: changePlayer,
     reset: reset,
 
