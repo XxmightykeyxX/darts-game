@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dart-Vorschau – Dart Pro 2027</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    body { background: radial-gradient(circle at 50% 42%, #6d7390 0%, #363a50 45%, #14141d 100%); }
+    #preview { height: 100%; }
+    .preview-bar {
+      position: fixed;
+      left: 50%;
+      bottom: 16px;
+      display: flex;
+      gap: 8px;
+      width: calc(100% - 32px);
+      max-width: 400px;
+      transform: translateX(-50%);
+    }
+    .preview-bar button {
+      flex: 1;
+      min-height: 48px;
+      border: 0;
+      border-radius: 8px;
+      background: #34344a;
+      color: #ffffff;
+      font: bold 15px Arial, sans-serif;
+      cursor: pointer;
+    }
+    .preview-bar #spin-button { background: #ffd700; color: #1b1b26; }
+  </style>
+</head>
+<body>
+  <div id="preview"></div>
+  <div class="preview-bar">
+    <button data-view="side">Seite</button>
+    <button data-view="angled">Schräg</button>
+    <button data-view="behind">Hinten</button>
+    <button id="spin-button">Drehen</button>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
+  <script src="dart-model.js"></script>
+  <script src="dart-preview.js"></script>
+</body>
+</html>
